@@ -283,6 +283,8 @@ typedef struct track {
     uint8_t arp_note;            /* sounding arp note, 0 = none */
     uint8_t arp_walk;            /* WALK: the place in the note list it stands on */
     uint8_t arp_ch[3];           /* CHORD: the other notes sounding with arp_note, 0 = none */
+    uint8_t arp_sph;             /* MRC: SWG's long/short step is (arp_idx ^ arp_sph) & 1 (seq.c arp_locked) */
+    uint8_t arp_now;             /* MRC: a chord began while playing: arp_locked starts it on the grid */
     uint32_t arp_off;            /* q8 sample time of its note-off */
     /* sequencer */
     step_t step[NSTEP];

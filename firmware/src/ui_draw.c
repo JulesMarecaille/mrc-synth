@@ -1277,7 +1277,6 @@ static void draw_columns(void)
             u[0] = 0;
         }
         {
-            static const char *const FLAG_N[4] = {"-", "ACC", "SLD", "A+S"};
             char sn[8], sl[8];
             fmt_int(sn, (int32_t)ui.cursor + 1);
             str_cpy(sl, "/", 8);
@@ -1290,8 +1289,7 @@ static void draw_columns(void)
             } else {
                 draw_column(2, "TIME", TIME_N[st->time % 3u], "", VAL(2u), -1, ICON_AUTO);
             }
-            draw_column(3, "FLAG", FLAG_N[(st->flags & SF_ACCENT ? 1u : 0u) | (st->flags & SF_SLIDE ? 2u : 0u)], "",
-                        VAL(3u), -1, ICON_AUTO);
+            draw_column(3, "DEL", step_on(st) ? "NOTE" : "--", "", step_on(st) ? VAL(3u) : T_DIM, -1, ICON_AUTO);
         }
         return;
     }

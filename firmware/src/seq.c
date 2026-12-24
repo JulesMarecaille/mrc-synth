@@ -180,7 +180,16 @@ static void arp_add(track_t *t, uint32_t note)
         t->held[t->nheld++] = (uint8_t)note;
     }
     if (t->nheld == 1u) {
-        t->arp_pos = 0xFFFFFFF;                     /* fire on this block */
+        if (song.playing && t->arp_pos < 0xFFFFFFFu) {
+            /* MRC: playing, the arp's steps stay where they are (arp_locked): the pattern starts anew, the step
+             * playing keeps its SWG length, and arp_locked plays it on the grid */
+            t->arp_sph = (uint8_t)(((t->arp_idx ^ t->arp_sph) & 1u) ^ 1u);
+            t->arp_now = 1;
+        } else if (!song.playing) {
+            t->arp_pos = 0xFFFFFFF;                 /* fire on this block */
+            t->arp_sph = 0;
+            t->arp_now = 0;
+        }
         t->arp_idx = 0xFFFFFFFFu;
         arp_gen[trk_index(t)]++;
     }
@@ -446,16 +455,77 @@ static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
     }
 }
 
+/* the length of the arp step playing: SWG's long or short one. MRC: the even steps long, the odd ones short, as the
+ * sequencer swings (core.h swing_step_len), so the arp's offbeats fall late with the tracks' (upstream: early) */
+static uint32_t arp_dur(const track_t *t, uint32_t period, int32_t sw)
+{
+    return period + (uint32_t)(((t->arp_idx ^ t->arp_sph) & 1u) ? -sw : sw);
+}
+
 static __attribute__((noinline)) void arp_external_due(track_t *t, uint32_t period, int32_t sw)
 {
-    uint32_t duration = period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw);
+    uint32_t duration = arp_dur(t, period, sw);
     while (t->arp_pos >= duration) {
         t->arp_pos -= duration;
         arp_fire(t, period);
-        duration = period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw);
+        duration = arp_dur(t, period, sw);
     }
     if (t->arp_note) {
         if (t->arp_off <= t->arp_pos) arp_off(t);
+        else t->arp_off -= t->arp_pos;
+    }
+}
+
+/* MRC: while the sequencer plays, the arp's steps are the song's. They run from PLAY (seq_start: step 0 with the
+ * tracks' step 0) whether a key is held or not, with the leftover of a block carried as seq_tick carries it, so a
+ * chord held later lands on the same grid: it waits for the next step, or plays at once when pressed within ARP_LATE
+ * of one (a key played a hair late). RATE turned mid-play keeps the place in the step (no burst of steps). Stopped,
+ * arp_step's free-running arp as before, from the place it had */
+static uint32_t arp_late(uint32_t period)          /* ARP_LATE: a quarter of the step, a 1/32 note at most */
+{
+    uint32_t a = period / 4u, b = beat_samples() / 8u;
+    return a < b ? a : b;
+}
+
+static __attribute__((noinline)) void arp_locked(track_t *t, uint32_t n, uint32_t period, int32_t sw)
+{
+    /* the step playing is SWG's long one when (arp_idx ^ arp_sph) & 1: a step boundary flips arp_sph, and arp_fire's
+     * idx++ is undone in arp_sph, so the parity follows the grid, not the notes played */
+    uint32_t due = 0, idx;
+    if (t->arp_pos >= 0xFFFFFFFu) {                 /* PLAY: step 0 (a long one), this block */
+        if (song.g[G_CLOCK]) midi_arp_grid[trk_index(t)].remainder = 0;
+        t->arp_pos = 0;
+        t->arp_sph = (uint8_t)(t->arp_idx & 1u);
+        due = 1;
+    } else {
+        t->arp_pos += n;
+        if (t->arp_pos >= arp_dur(t, period, sw)) {
+            t->arp_pos -= arp_dur(t, period, sw);
+            t->arp_sph ^= 1u;
+            due = 1;
+            if (t->arp_pos >= 2u * period)          /* (RATE turned down: no burst of steps) */
+                t->arp_pos %= 2u * period;
+            if (t->arp_pos >= arp_dur(t, period, sw)) {
+                t->arp_pos -= arp_dur(t, period, sw);
+                t->arp_sph ^= 1u;
+            }
+        }
+    }
+    if (!t->p[P_AMODE] || !t->nheld) {
+        t->arp_now = 0;
+        if (!t->nheld && t->arp_note)
+            arp_off(t);
+        return;
+    }
+    if (!due && !(t->arp_now && t->arp_pos < arp_late(period)))
+        return;                                     /* (a chord pressed late in a step waits for the next) */
+    t->arp_now = 0;
+    idx = t->arp_idx;
+    arp_fire(t, period);
+    if (t->arp_idx != idx)
+        t->arp_sph ^= 1u;
+    if (t->arp_note) {
+        if (t->arp_off <= t->arp_pos) arp_off(t);  /* (the note began arp_pos ago) */
         else t->arp_off -= t->arp_pos;
     }
 }
@@ -470,6 +540,11 @@ static void arp_step(track_t *t, uint32_t n, uint32_t gate_n)
         else
             t->arp_off -= gate_n;
     }
+    if (song.playing) {
+        period = div_samples((uint32_t)t->p[P_ARATE]);
+        arp_locked(t, n, period, t->p[P_ASWING] * (int32_t)period / 250);
+        return;
+    }
     if (!t->p[P_AMODE] || !t->nheld) {
         if (!t->nheld && t->arp_note)
             arp_off(t);
@@ -478,7 +553,7 @@ static void arp_step(track_t *t, uint32_t n, uint32_t gate_n)
     period = div_samples((uint32_t)t->p[P_ARATE]);
     sw = t->p[P_ASWING] * (int32_t)period / 250;
     t->arp_pos += n;
-    if (t->arp_pos < period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw) && t->arp_pos != 0xFFFFFFF + n)
+    if (t->arp_pos < arp_dur(t, period, sw) && t->arp_pos != 0xFFFFFFF + n)
         return;
     if (song.g[G_CLOCK] && t->arp_pos != 0xFFFFFFFu + n) {
         arp_external_due(t, period, sw);
@@ -965,6 +1040,13 @@ static void seq_start(void)
         t->nd_fired = 0;
         if (t->p[P_LTRIG] && t->p[P_LSYNC])        /* LFO 2 FREE + SYNC: in time with the bars from PLAY */
             t->lfo_ph = (uint32_t)t->p[P_LPHASE] << 25;
+    }
+    for (i = 0; i < NPART; i++) {                  /* MRC: the arp's step 0 with theirs (arp_locked), its pattern anew */
+        trk[i].arp_pos = 0xFFFFFFF;
+        trk[i].arp_idx = 0xFFFFFFFFu;
+        trk[i].arp_now = 0;
+        if (trk[i].nheld)
+            arp_gen[i]++;
     }
     song.tick = 0;
     beat_pos = 0; beat_n = 0;                      /* the ARP LED's beat from the top too */

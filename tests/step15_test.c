@@ -125,6 +125,24 @@ static int len_edit(void)
     ok &= note_len(t, 1) == 3u && is_rest(&t->step[4]);
     bad += check("  turns apart: each its own undo", ok);
 
+    t = roll(1);                                      /* MRC: KNOB 4 DEL (was FLAG) */
+    t->step[1] = (step_t){{60, 64}, 2, ST_NOTE, SF_ACCENT, 90};
+    put(t, 5, 67, ST_NOTE);
+    turn(EN_K3, 2);                                   /* LEN 3: TIEs on steps 3 4 */
+    memcpy(ref, t->step, sizeof ref);
+    frames(2000);
+    ui.msg_t = 0;
+    turn(EN_K4, -1);
+    ok = is_rest(&t->step[1]) && !t->step[1].n && is_rest(&t->step[2]) && is_rest(&t->step[3]) &&
+         msg_is("NOTES DELETED") && !memcmp(&t->step[5], &ref[5], sizeof ref[5]);
+    hold(B_SAVE);
+    ok &= !memcmp(t->step, ref, sizeof ref);
+    hold(B_SAVE);
+    frames(2000);
+    turn(EN_K4, 1);
+    ok &= is_rest(&t->step[1]) && is_rest(&t->step[2]);
+    bad += check("  KNOB 4 DEL: a turn either way deletes the step's notes and their TIEs (a REST); SAVE held undoes", ok);
+
     t = roll(15);                                     /* the last step of LEN */
     put(t, 15, 60, ST_NOTE);
     turn(EN_K3, 1);

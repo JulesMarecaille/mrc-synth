@@ -940,12 +940,17 @@ static void step_edit(uint32_t slot, int32_t steps)
         }
         st->time = (uint8_t)clamp((int32_t)st->time + (steps > 0 ? 1 : -1), ST_NOTE, ST_REST);
         break;
-    default: {                                            /* FLAG: - / ACC / SLD / A+S */
-        uint32_t f = (st->flags & SF_ACCENT ? 1u : 0u) | (st->flags & SF_SLIDE ? 2u : 0u);
-        f = (uint32_t)clamp((int32_t)f + (steps > 0 ? 1 : -1), 0, 3);
-        st->flags = (uint8_t)((st->flags & ~(SF_ACCENT | SF_SLIDE)) | (f & 1u ? SF_ACCENT : 0u) | (f & 2u ? SF_SLIDE : 0u));
+    default:                                              /* DEL: a turn either way deletes the step's notes (and
+                                                           * the TIEs that hold them on): a REST; one undo, SAVE held */
+        if (!step_on(st))
+            break;
+        step_undo_take(TSEL, 0x2000u);
+        note_set_len(TSEL, ui.cursor, 1);
+        memset(st, 0, sizeof *st);                        /* (nothing of the notes left behind: a clean REST) */
+        st->time = ST_REST;
+        motion_undo_done(TSEL);
+        ui_message("NOTES DELETED");
         break;
-    }
     }
 }
 

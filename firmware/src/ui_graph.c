@@ -2863,7 +2863,7 @@ static void graph_arp(const track_t *t, uint16_t c)
     }
     for (j = 0, back = pos; j < nst; j++) {             /* the steps, newest first */
         k = idx - j;
-        dur = period + ((k & 1u) ? sw : 0u - sw);
+        dur = period + (((k ^ t->arp_sph) & 1u) ? 0u - sw : sw);   /* (MRC: the grid's parity, even long: seq.c arp_dur) */
         glen = period * (uint32_t)t->p[P_AGATE] / 128u;
         if (glen > dur) glen = dur;                     /* (the next step cuts it) */
         if (back - (back > glen ? glen : back) >= win) break;
@@ -2878,7 +2878,7 @@ static void graph_arp(const track_t *t, uint16_t c)
             if (x1 - x0 >= 4 && nh >= 4) cv_rrect(x0, y - nh / 2, x1 - x0, nh, 2, col, T_SURF);
             else cv_rect(x0, y - nh / 2, x1 - x0, nh, col);
         }
-        back += period + (((k - 1u) & 1u) ? sw : 0u - sw);   /* (the step before's length) */
+        back += period + ((((k - 1u) ^ t->arp_sph) & 1u) ? 0u - sw : sw);   /* (the step before's length) */
     }
 }
 /* MRC: NOISE's EDIT 1 / EDIT 2: a generative drawing a MODE in place of the scope, from the knobs, the loudest voice
